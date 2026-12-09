@@ -6,3 +6,5 @@ build/
 dist/
 # platform-tools, when the agent has downloaded its own copy.
 tools/
+# Google OAuth tokens from sign-in — a live refresh token, never commit this.
+auth.json
