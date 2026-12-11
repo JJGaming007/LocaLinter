@@ -2007,6 +2007,15 @@ html.pre-auth .auth-gate { display: none; }
 
 .auth-gate-btn:disabled { opacity: 0.6; cursor: default; }
 
+/* Guest sign-in sits under the Google button: same shape, quieter. */
+.auth-gate-guest {
+  margin-top: 0.6rem;
+  background: transparent;
+  border-color: var(--border);
+  color: var(--muted);
+}
+.auth-gate-guest:hover:not(:disabled) { color: var(--text); }
+
 .auth-gate-note {
   margin-top: 0.85rem;
   font-size: 0.775rem;

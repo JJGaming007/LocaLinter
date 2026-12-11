@@ -49,6 +49,11 @@ const ICON_PATH = path.join(UI_DIR, 'assets', 'icon.ico');
  */
 process.env.LOCALINTER_DATA_DIR = path.join(app.getPath('userData'), 'agent');
 process.env.LOCALINTER_UI_DIR = UI_DIR;
+// Running from a checkout (npx electron .) always offers guest sign-in, so
+// development never depends on having a Google OAuth client to hand.
+if (!app.isPackaged && process.env.LOCALINTER_ALLOW_GUEST === undefined) {
+  process.env.LOCALINTER_ALLOW_GUEST = '1';
+}
 
 let mainWindow = null;
 

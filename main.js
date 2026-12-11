@@ -459,6 +459,8 @@ window.addEventListener('DOMContentLoaded', () => {
   const authGate = document.getElementById('auth-gate');
   const gateSignInBtn = document.getElementById('gate-signin-btn');
   const gateStatus = document.getElementById('gate-status');
+  const gateGuestBtn = document.getElementById('gate-guest-btn');
+  const sbUserName = document.getElementById('sb-user-name');
   const SHEETS_SCOPE = 'https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/spreadsheets';
   // Sessions live in localStorage so closing a tab or restarting the browser
   // does not sign you out. Google's access token still expires after an hour,
@@ -469,6 +471,30 @@ window.addEventListener('DOMContentLoaded', () => {
   // no-prompt renewal safe to attempt: without a prior grant it would pop a
   // window the user never asked for.
   const GRANT_STORAGE_KEY = 'localinter_gsheet_granted_v4';
+  // Guest mode: past the gate with no Google session. Local files, public
+  // ("anyone with the link") sheets and device scans work; private sheets and
+  // write-back ask for Google when used. Offered when the agent says so
+  // (no Google client configured, or a dev build) or when there is no agent
+  // to ask at all (the static `npm run dev` server).
+  const GUEST_STORAGE_KEY = 'localinter_guest_v1';
+  const GUEST_USER = { name: 'Guest', email: 'Not signed in to Google', guest: true };
+  // Whether the agent has a Google client. Assumed yes until it says otherwise,
+  // so a slow agent never hides the normal sign-in.
+  let googleConfigured = true;
+  // Whether a local agent answered at all. Without one (the static dev server)
+  // Google sign-in has nothing to run it, so the button explains instead.
+  let agentAvailable = true;
+  const gateClientFile = document.getElementById('gate-client-file');
+
+  function isGuest() {
+    try { return localStorage.getItem(GUEST_STORAGE_KEY) === '1'; } catch { return false; }
+  }
+  function setGuest(on) {
+    try {
+      if (on) localStorage.setItem(GUEST_STORAGE_KEY, '1');
+      else localStorage.removeItem(GUEST_STORAGE_KEY);
+    } catch { /* storage unavailable: guest lasts until reload */ }
+  }
 
   function getOAuthClientId() {
     const meta = document.querySelector('meta[name="google-oauth-client-id"]');
@@ -560,6 +586,7 @@ window.addEventListener('DOMContentLoaded', () => {
   function storeToken(tok) {
     localStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify(tok));
     localStorage.setItem(GRANT_STORAGE_KEY, '1');
+    setGuest(false);   // a real session replaces guest mode
   }
 
   function hasPriorGrant() {
@@ -634,8 +661,20 @@ window.addEventListener('DOMContentLoaded', () => {
       user = null;
     }
     const authRow = document.querySelector('.gsheet-auth-row');
-    setGated(!tok);
-    if (tok && user) {
+    const guest = !tok && isGuest();
+    setGated(!tok && !guest);
+    if (guest) {
+      if (authRow) authRow.classList.remove('signed-in');
+      gsheetAuthStatus.textContent = 'Guest — public sheets only. Sign in for private sheets';
+      gsheetSignInBtn.classList.toggle('hidden', !agentAvailable);
+      headerSignInBtn.classList.toggle('hidden', !agentAvailable);
+      accountWidget.classList.remove('hidden');
+      setAvatar(accountAvatar, accountInitials, GUEST_USER);
+      setAvatar(accountMenuAvatar, accountMenuInitials, GUEST_USER);
+      accountMenuName.textContent = GUEST_USER.name;
+      if (sbUserName) sbUserName.textContent = GUEST_USER.name;
+      accountMenuEmail.textContent = GUEST_USER.email;
+    } else if (tok && user) {
       if (authRow) authRow.classList.add('signed-in');
       gsheetSignInBtn.classList.add('hidden');
       headerSignInBtn.classList.add('hidden');
@@ -643,12 +682,13 @@ window.addEventListener('DOMContentLoaded', () => {
       setAvatar(accountAvatar, accountInitials, user);
       setAvatar(accountMenuAvatar, accountMenuInitials, user);
       accountMenuName.textContent = user.name || 'Google account';
+      if (sbUserName) sbUserName.textContent = user.name || user.email || 'Signed in';
       accountMenuEmail.textContent = user.email || '';
     } else {
       if (authRow) authRow.classList.remove('signed-in');
       gsheetAuthStatus.textContent = 'Sign in to access private sheets';
-      gsheetSignInBtn.classList.remove('hidden');
-      headerSignInBtn.classList.remove('hidden');
+      gsheetSignInBtn.classList.toggle('hidden', !agentAvailable);
+      headerSignInBtn.classList.toggle('hidden', !agentAvailable);
       accountWidget.classList.add('hidden');
       accountMenu.classList.add('hidden');
       accountBtn.setAttribute('aria-expanded', 'false');
@@ -745,7 +785,43 @@ window.addEventListener('DOMContentLoaded', () => {
     if (cached) return cached;
     const renewed = await renewSilently();
     if (renewed) return renewed;
+    if (isGuest() && (!googleConfigured || !agentAvailable)) {
+      throw new Error('You are using LocaLinter as a guest. This needs a Google sign-in — use "Sign in with Google" first.');
+    }
     return requestAccessToken({ silent: false });
+  }
+
+  /** A token if there is one to be had without asking; null for a guest. */
+  async function tokenOrGuest() {
+    const cached = loadStoredToken() || await renewSilently();
+    if (cached) return cached;
+    if (isGuest()) return null;
+    return getValidToken();
+  }
+
+  /**
+   * Guest path: read a sheet shared as "anyone with the link" through Google's
+   * CSV export, which needs no credentials. Only the one tab (by gid) comes
+   * back and the workbook title is not available.
+   */
+  async function fetchPublicSheetRows({ spreadsheetId, gid }) {
+    const tab = gid == null ? 0 : gid;
+    const notPublic = new Error('This sheet is not public. Share it as "Anyone with the link can view", or sign in with Google to open it.');
+    let res;
+    try {
+      res = await fetch(`https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/export?format=csv&gid=${tab}`);
+    } catch {
+      // A private sheet redirects to Google's login page, which the browser
+      // reports as a network/CORS failure rather than a status code.
+      throw notPublic;
+    }
+    const type = res.headers.get('content-type') || '';
+    if (!res.ok || type.includes('text/html')) throw notPublic;
+    const text = await res.text();
+    const wb = XLSX.read(text, { type: 'string', raw: true });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false, blankrows: false });
+    return { rows, sheetTitle: `Tab ${tab}`, workbookTitle: 'Public sheet', sheetId: tab };
   }
 
   function parseSheetUrl(url) {
@@ -859,7 +935,8 @@ window.addEventListener('DOMContentLoaded', () => {
   let currentSheetRef = null; // { spreadsheetId, gid, sheetTitle }
 
   async function fetchSheetRows({ spreadsheetId, gid, preferredTitle }) {
-    const token = await getValidToken();
+    const token = await tokenOrGuest();
+    if (!token) return fetchPublicSheetRows({ spreadsheetId, gid });
     let sheetTitle = preferredTitle;
     let workbookTitle = '';
     const meta = await sheetsApi(
@@ -1159,8 +1236,41 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  /** Ask for the OAuth client JSON and hand it to the agent. Resolves true once saved. */
+  function setUpGoogleClient() {
+    return new Promise((resolve) => {
+      gateClientFile.value = '';
+      gateClientFile.onchange = async () => {
+        const file = gateClientFile.files && gateClientFile.files[0];
+        if (!file) return resolve(false);
+        try {
+          const parsed = JSON.parse(await file.text());
+          const r = await agentAuth('client', { method: 'POST', body: JSON.stringify(parsed) });
+          if (!r.ok) throw new Error(r.body.error || 'Could not save the client file.');
+          googleConfigured = true;
+          resolve(true);
+        } catch (e) {
+          const msg = e instanceof SyntaxError ? 'That file is not valid JSON.' : (e.message || String(e));
+          if (!authGate.classList.contains('hidden')) setGateStatus(msg, true);
+          else showToast(msg, 'error');
+          resolve(false);
+        }
+      };
+      gateClientFile.click();
+    });
+  }
+
   async function doSignIn() {
     const gated = !authGate.classList.contains('hidden');
+    if (!agentAvailable) {
+      const msg = 'Google sign-in runs through the desktop app. Start it with: cd desktop && npx electron .';
+      if (gated) setGateStatus(msg, true); else showToast(msg, 'error');
+      return;
+    }
+    if (!googleConfigured) {
+      if (gated) setGateStatus('Choose your Google OAuth client file (google-client.json)…');
+      if (!(await setUpGoogleClient())) return;
+    }
     if (gated) {
       gateSignInBtn.disabled = true;
       setGateStatus('Opening Google…');
@@ -1177,15 +1287,25 @@ window.addEventListener('DOMContentLoaded', () => {
   }
   function doSignOut() {
     const tok = loadStoredToken();
+    const wasGuest = !tok && isGuest();
     if (tok) revokeToken(tok.access_token);
     clearToken({ forget: true });
+    setGuest(false);
     updateAuthUI();
-    showToast('Signed out.');
+    showToast(wasGuest ? 'Left guest mode.' : 'Signed out.');
+    if (wasGuest) prepareGate();
+  }
+
+  function doGuest() {
+    setGuest(true);
+    updateAuthUI();
+    showToast('Continuing as guest.');
   }
 
   gsheetSignInBtn.addEventListener('click', doSignIn);
   headerSignInBtn.addEventListener('click', doSignIn);
   gateSignInBtn.addEventListener('click', doSignIn);
+  gateGuestBtn.addEventListener('click', doGuest);
   accountSignOutBtn.addEventListener('click', () => {
     accountMenu.classList.add('hidden');
     accountBtn.setAttribute('aria-expanded', 'false');
@@ -1210,24 +1330,50 @@ window.addEventListener('DOMContentLoaded', () => {
   });
   updateAuthUI();
 
-  (async function prepareGate() {
+  prepareGate();
+
+  async function prepareGate() {
     // The agent is the source of truth now, and it can renew from a refresh
     // token with no UI — so a returning user is simply signed in, rather than
     // being shown a gate and asked to click through one they already passed.
     gateSignInBtn.disabled = true;
+    gateSignInBtn.classList.remove('hidden');
+    gateGuestBtn.classList.add('hidden');
     setGateStatus('Checking your session…');
+
+    const offerGuest = (msg, isError = false) => {
+      gateGuestBtn.classList.remove('hidden');
+      gateGuestBtn.disabled = false;
+      setGateStatus(msg, isError);
+    };
 
     let status;
     try {
       status = await agentAuth('session');
     } catch {
-      setGateStatus('Could not reach the local service. Restart LocaLinter.', true);
+      status = null;
+    }
+    // No agent behind this page (static dev server) or an agent too old to
+    // answer: Google sign-in cannot work here, guest can.
+    if (!status || !status.ok) {
+      agentAvailable = false;
+      googleConfigured = false;
+      updateAuthUI();
+      gateSignInBtn.disabled = false;   // clicking explains where sign-in works
+      offerGuest('Google sign-in needs the desktop app (the local service is not running here). Continue as a guest.');
       return;
     }
-    if (!status.ok || !status.body.configured) {
-      setGateStatus('Google sign-in is not configured — google-client.json is missing.', true);
+    agentAvailable = true;
+    googleConfigured = !!status.body.configured;
+    updateAuthUI();
+    if (!googleConfigured) {
+      gateSignInBtn.disabled = false;   // clicking asks for the OAuth client file
+      const msg = 'Google sign-in is not set up yet — continuing with Google will ask for your OAuth client file.';
+      if (status.body.guestAllowed) offerGuest(msg + ' Or continue as a guest.');
+      else setGateStatus(msg);
       return;
     }
+    if (status.body.guestAllowed) gateGuestBtn.classList.remove('hidden');
 
     try {
       if (await syncAuthFromAgent()) {
@@ -1247,7 +1393,7 @@ window.addEventListener('DOMContentLoaded', () => {
       setGateStatus('Sign-in opens in your browser, then come back here.');
     }
     gateSignInBtn.disabled = false;
-  })();
+  }
 
   // Initial load check
   loadFromDB((data) => {

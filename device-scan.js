@@ -835,6 +835,7 @@
     // While a scan is running the button is disabled for an obvious reason,
     // so the checklist would only be noise.
     if (running || !missing.length) {
+      el.dsBlockersList.innerHTML = '';   // no stale entries left behind the hidden box
       el.dsBlockers.classList.add('hidden');
       el.dsStart.removeAttribute('title');
       return;

@@ -27,7 +27,8 @@
     // Skip the gate's first paint when this tab already holds a session.
     try {
       var t = JSON.parse(localStorage.getItem('localinter_gsheet_token_v4') || 'null');
-      if (t && t.access_token && t.expires_at > Date.now()) {
+      if ((t && t.access_token && t.expires_at > Date.now()) ||
+          localStorage.getItem('localinter_guest_v1') === '1') {
         document.documentElement.classList.add('pre-auth');
       }
     } catch (e) { /* no session hint available */ }
@@ -56,6 +57,15 @@
           <path fill="#EA4335" d="M9 3.58c1.32 0 2.5.45 3.44 1.35l2.58-2.58C13.46.9 11.43 0 9 0A9 9 0 0 0 .96 4.95l3.01 2.33C4.68 5.16 6.66 3.58 9 3.58z"/>
         </svg>
         <span>Continue with Google</span>
+      </button>
+      <input type="file" id="gate-client-file" accept=".json,application/json" hidden />
+      <button id="gate-guest-btn" class="auth-gate-btn auth-gate-guest hidden" type="button">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="8" r="4" />
+          <path d="M4 21a8 8 0 0 1 16 0" />
+        </svg>
+        <span>Continue as guest</span>
       </button>
       <p class="auth-gate-note" id="gate-status">You stay signed in on this browser until you sign out.</p>
     </div>

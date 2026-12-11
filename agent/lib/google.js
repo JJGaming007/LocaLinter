@@ -77,6 +77,27 @@ function configured() {
   return !!clientConfig();
 }
 
+/**
+ * Save an OAuth client (the JSON downloaded from Google Cloud Console) into the
+ * data dir, so sign-in can be set up from the gate without touching files.
+ * Accepts the "installed" (Desktop app) shape, or "web" if its redirect URIs
+ * include http://127.0.0.1:<port>/oauth/callback.
+ */
+function saveClient(raw) {
+  const c = raw && (raw.installed || raw.web);
+  if (!c || typeof c.client_id !== 'string' || !c.client_id.endsWith('.apps.googleusercontent.com')) {
+    const err = new Error('That is not a Google OAuth client file. Download it from Google Cloud Console → APIs & Services → Credentials (type "Desktop app").');
+    err.status = 400;
+    throw err;
+  }
+  const file = path.join(DATA_DIR, 'google-client.json');
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(raw, null, 2), { mode: 0o600 });
+  // A token minted by a different client cannot be refreshed by this one.
+  clearAuth();
+  return { ok: true };
+}
+
 /* ── token storage ───────────────────────────────────────────────────────── */
 
 function readAuth() {
@@ -272,4 +293,4 @@ async function signOut() {
   } catch { /* offline; the local copy is gone either way */ }
 }
 
-module.exports = { configured, begin, exchange, fail, flow, token, session, signOut, fetchUserInfo, SCOPES };
+module.exports = { configured, saveClient, begin, exchange, fail, flow, token, session, signOut, fetchUserInfo, SCOPES };

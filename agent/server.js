@@ -35,6 +35,15 @@ const VERSION = '1.0.0';
 
 // ── helpers ───────────────────────────────────────────────────────────────
 
+function guestAllowed() {
+  const flag = process.env.LOCALINTER_ALLOW_GUEST;
+  if (flag === '0') return false;
+  // A standalone agent run from a checkout (npm start) is development too.
+  // Inside Electron the desktop shell decides, via the flag above.
+  const devCheckout = !paths.isPackaged() && !process.versions.electron;
+  return flag === '1' || devCheckout || !google.configured();
+}
+
 /**
  * Deliberately no Access-Control-Allow-Origin.
  *
@@ -154,11 +163,24 @@ const routes = {
   // ── Google sign-in (installed-app flow) ──
   // The UI never sees the refresh token; it asks for an access token and gets
   // one that is already valid, renewed here when needed.
+  // guestAllowed: the UI may offer "Continue as guest". Always on when no
+  // Google client is configured (a dev checkout, or a build handed over without
+  // one), and on request via LOCALINTER_ALLOW_GUEST=1. LOCALINTER_ALLOW_GUEST=0
+  // turns it off even then. A guest can lint local files and public sheets and
+  // run device scans; private sheets and write-back still need Google.
   'GET /api/auth/session': async () => ({
     configured: google.configured(),
+    guestAllowed: guestAllowed(),
     session: google.session(),
     flow: google.flow(),
   }),
+
+  // Set up sign-in from the gate: the UI sends the OAuth client JSON the user
+  // picked, and it is kept in the data dir like a hand-placed file would be.
+  'POST /api/auth/client': async (req) => {
+    const body = await readBody(req, 64 * 1024);
+    return google.saveClient(body);
+  },
 
   'POST /api/auth/start': async (req) => {
     const body = await readBody(req);

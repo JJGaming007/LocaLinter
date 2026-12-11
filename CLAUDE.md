@@ -62,9 +62,31 @@ The window opens on `http://127.0.0.1:8790`. To drive it programmatically, add
 
 Needs, all per-user and gitignored:
 
-- `agent/google-client.json` — OAuth client, or the sign-in gate cannot be passed
+- `agent/google-client.json` — OAuth client for Google sign-in. Optional: without
+  it the gate offers **Continue as guest** instead (see below)
 - an API key, saved through the panel (Advanced → Base URL first if it is a
   gateway key, or it fails the `sk-ant-` check)
+
+### Guest mode
+
+The gate always shows "Continue with Google". If no client is configured,
+clicking it asks for the OAuth client JSON (Google Cloud Console → Credentials,
+type "Desktop app"). The JSON is posted to `POST /api/auth/client`, saved as
+`google-client.json` in the data dir, and then sign-in starts. Without an agent
+behind the page (`npm run dev`), the button explains that sign-in needs the
+desktop app.
+
+The gate also offers "Continue as guest" when the agent reports `guestAllowed`
+(`GET /api/auth/session`): always when no Google client is configured, always
+from a checkout (`desktop/main.js` sets `LOCALINTER_ALLOW_GUEST=1` when not
+packaged; a standalone `npm start` counts too), and when the page has no agent
+behind it at all (`npm run dev`). A packaged build with a client configured
+shows Google only.
+`LOCALINTER_ALLOW_GUEST=0` turns it off. A guest can lint local files, load
+sheets shared as "anyone with the link" (via Google's CSV export, one tab by
+gid) and run device scans. Private sheets and write-back need Google sign-in.
+Guest state is the `localinter_guest_v1` localStorage key; signing in with
+Google replaces it, and Sign out returns to the gate.
 
 `npm test --prefix agent` runs the self-tests. They are fast and they are the
 only tests; run them before committing.
@@ -126,8 +148,6 @@ after restart.
   trials. The read-back catches it and stops the run; the cause is unknown.
 - `checks.js` contributes nothing on Indus and every deterministic finding comes
   from the sheet comparison instead.
-- The Device Scan panel's blockers list keeps stale entries in a hidden
-  container. Harmless, invisible to users.
 
 **Next:**
 
